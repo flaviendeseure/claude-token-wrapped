@@ -38,6 +38,10 @@ Everything runs locally. The page shows no prompt text and no project names. The
 
 The value is your token counts times Anthropic's list prices per model. It is not what you paid on a subscription.
 
+Cache writes are priced at 1.25x input for the 5-minute TTL and 2x for the 1-hour TTL. Session transcripts record which is which; the stats-cache totals don't, so that part uses the 1-hour share seen in your transcripts.
+
+Most of the big token total is cache reads: every request re-reads the whole conversation from the cache. The counter slide also shows the total without them.
+
 ## Credits
 
 Design, music engine and story player adapted from [claude-wrapped](https://github.com/nateherkai/claude-wrapped) by Nate Herk (MIT). Unofficial, not affiliated with Anthropic or Spotify.

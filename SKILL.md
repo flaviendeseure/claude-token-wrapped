@@ -32,7 +32,9 @@ It reads `~/.claude/stats-cache.json`, `~/.claude/projects/**/*.jsonl` and `~/.c
 
 ## Estimates
 
-- Value is token counts times Anthropic list prices per model (cache writes at 1.25x input). It is not what a subscriber paid.
+- Value is token counts times Anthropic list prices per model. It is not what a subscriber paid.
+- Cache writes cost 1.25x input for the 5-minute TTL and 2x for the 1-hour TTL. Transcripts record the split; stats-cache only has the total, so that part gets the 1-hour share seen in the transcripts. That share is an estimate, and the bill slide says so.
+- The big token total is mostly cache reads: every request re-reads the whole conversation from the cache. The counter slide also shows the total without cache reads.
 - "Days" are the days with token data; the per-day figures use those days only.
 - The comparison uses the same log-normal fit as claude-wrapped to Anthropic's published Claude Code figure (about $13 per active day on average, under $30 for 90% of users).
 

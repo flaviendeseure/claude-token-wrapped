@@ -32,7 +32,8 @@ It reads `~/.claude/stats-cache.json`, `~/.claude/projects/**/*.jsonl` and `~/.c
 
 ## Estimates
 
-- Value is token counts times Anthropic list prices per model. It is not what a subscriber paid.
+- Value is token counts times Anthropic list prices per model. It is not what a subscriber paid. Haiku 5.5 requests whose prompt is over 100K tokens use its higher rate card (5x), when the transcript shows it.
+- When fewer than 100 requests survive in transcripts, the duplication ratio can't be measured, so stats-cache totals are divided by 2.
 - Cache writes cost 1.25x input for the 5-minute TTL and 2x for the 1-hour TTL. Transcripts record the split; stats-cache only has the total, so that part gets the 1-hour share seen in the transcripts. That share is an estimate, and the bill slide says so.
 - The big token total is mostly cache reads: every request re-reads the whole conversation from the cache. The counter slide also shows the total without cache reads.
 - "Days" are the days with token data; the per-day figures use those days only.

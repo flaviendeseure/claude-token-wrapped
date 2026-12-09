@@ -37,6 +37,9 @@ function prettyModel(id) {
   if (m) return { family: m[3], ver: Number(m[1] + '.' + (m[2] || 0)), name: `${cap(m[3])} ${m[1]}${m[2] ? '.' + m[2] : ''}` };
   return { family: 'other', ver: 0, name: id };
 }
+// Haiku 5.5 bills a request whose prompt is over 100K tokens at 5x its base rates (cache included)
+const LONG = '[long]';
+const isLong = (model, v) => { const pm = prettyModel(model); return pm.family === 'haiku' && pm.ver >= 5.5 && v[0] + v[2] + v[3] > 1e5; };
 function price(family, v) {
   switch (family) {
     case 'fable': case 'mythos': return v >= 5.2 ? [8, 40, 0.2] : v >= 5.1 ? [10, 50, 0.25] : [10, 50, 1];
@@ -85,12 +88,14 @@ for (const f of walk(path.join(HOME, 'projects'))) {
 const dedup = [0, 0, 0, 0];
 for (const { model, day, v, w1 } of reqs.values()) {
   v.forEach((x, n) => dedup[n] += x);
-  addU(model, v[0], v[1], v[2], v[3] - w1, w1, 0);
+  addU(isLong(model, v) ? model + LONG : model, v[0], v[1], v[2], v[3] - w1, w1, 0);
   days.add(day); coveredDays.add(day);
   if (!since || day < since) since = day;
 }
-// lines per request, field by field (1 when there is nothing to measure)
-const dupRatio = raw.map((x, n) => dedup[n] ? Math.max(1, x / dedup[n]) : 1);
+// lines per request, field by field. Under 100 requests the sample is too small to measure it:
+// assume 2 (a long history measured 2.1, with the same tool calls per message all year).
+const measured = reqs.size >= 100;
+const dupRatio = raw.map((x, n) => measured && dedup[n] ? Math.max(1, x / dedup[n]) : 2);
 // deleted sessions: what stats-cache counted beyond the surviving transcripts, deduplicated by the ratio
 let fromStats = 0;
 for (const [id, s] of Object.entries(sc?.modelUsage || {})) {
@@ -121,7 +126,7 @@ const rows = {};
 const tot = [0, 0, 0, 0], byType = [0, 0, 0, 0];
 let usd = 0, write1h = 0;
 for (const [id, u] of Object.entries(usage)) {
-  const pm = prettyModel(id), [pi, po, pr] = price(pm.family, pm.ver);
+  const pm = prettyModel(id), [pi, po, pr] = price(pm.family, pm.ver).map(x => id.endsWith(LONG) ? x * 5 : x);
   const w1 = u[4] + u[5] * share1h, w5 = u[3] + u[5] * (1 - share1h);
   const t = [u[0], u[1], u[2], w5 + w1];
   const c = [u[0] * pi, u[1] * po, u[2] * pr, (w5 * 1.25 + w1 * 2) * pi].map(x => x / 1e6);
@@ -148,7 +153,7 @@ const TK = {
   // share of cache writes at the 1-hour TTL; estimated when part of the writes come from stats-cache
   cacheWrite1h: write1h, share1h, share1hEstimated: unknownW > 0,
   // how many times stats-cache (and /stats) counts each response, measured on the surviving transcripts
-  dupRatio: raw.reduce((a, b) => a + b) / (dedup.reduce((a, b) => a + b) || 1), fromStats,
+  dupRatio: measured ? raw.reduce((a, b) => a + b) / (dedup.reduce((a, b) => a + b) || 1) : 2, dupMeasured: measured, fromStats,
   // rough fill-in for gap days: same spend per prompt as the days we do have
   gapPrompts, estUsd: knownPrompts ? usd * gapPrompts / knownPrompts : 0,
 };
@@ -171,7 +176,7 @@ fs.writeFileSync(path.join(OUT, `token-wrapped-${year}.json`), JSON.stringify(TK
 const B = n => n >= 1e9 ? (n / 1e9).toFixed(2) + 'B' : (n / 1e6).toFixed(1) + 'M';
 console.error(`Done. ${B(tot.reduce((a, b) => a + b))} tokens since ${since}, ~$${Math.round(usd).toLocaleString('en-US')} at API prices, ${days.size} active days.` +
   (TK.dupRatio > 1.05 ? `\nClaude Code's /stats counts each response ~${TK.dupRatio.toFixed(1)}x (once per content block); these totals count it once.` : '') +
-  (fromStats ? `\nDeleted sessions: ${B(fromStats)} tokens taken from stats-cache and divided by that ratio (an estimate).` : '') +
+  (fromStats ? `\nDeleted sessions: ${B(fromStats)} tokens taken from stats-cache and divided by ${measured ? 'that ratio' : '2 (too few surviving transcripts to measure the ratio)'} (an estimate).` : '') +
   (TK.cacheWrite ? `\nCache writes: ${Math.round(share1h * 100)}% at the 1-hour TTL (2x input)${unknownW ? `, share taken from transcripts and applied to stats-cache totals up to ${cut}` : ''}.` : '') +
   (gapDays ? `\nNote: ${gapDays} active day(s) (${gapPrompts} prompts) have no transcript left (deleted by cleanupPeriodDays), so their tokens are missing: roughly $${Math.round(TK.estUsd).toLocaleString('en-US')} more at the same spend per prompt.` : ''));
 console.log(file);

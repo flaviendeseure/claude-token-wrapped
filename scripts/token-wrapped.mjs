@@ -1,0 +1,139 @@
+#!/usr/bin/env node
+// Token Wrapped: every token Claude Code processed for you, and its API-price value, as a story page.
+// Usage: node token-wrapped.mjs [--lang fr|en] [--name Alex] [--out <dir>] [--no-open] [--json]
+//
+// Why two sources: Claude Code deletes session transcripts after 30 days (cleanupPeriodDays), but
+// ~/.claude/stats-cache.json keeps cumulative per-model token totals up to its lastComputedDate.
+// So: stats-cache totals up to that day + surviving transcripts after it. No double counting.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execSync, spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const args = process.argv.slice(2);
+const opt = k => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : undefined; };
+const HOME = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const OUT = opt('--out') || path.join(os.homedir(), 'claude-wrapped');
+
+const dayOf = ts => { const d = new Date(ts); return isNaN(d) ? null : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const readJSON = f => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
+
+// ---------- pricing (USD per million tokens: input, output, cache read; cache writes = 1.25x input) ----------
+// Same table as claude-wrapped's wrapped.mjs.
+function prettyModel(id) {
+  const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
+  const s = id.replace(/^claude-/, '').replace(/-\d{8}$/, '').replace(/\[.*\]$/, '');
+  let m = s.match(/^(opus|sonnet|haiku|fable|mythos)-(\d+)(?:-(\d{1,2}))?(?:-|$)/);
+  if (m) return { family: m[1], ver: Number(m[2] + '.' + (m[3] || 0)), name: `${cap(m[1])} ${m[2]}${m[3] ? '.' + m[3] : ''}` };
+  m = s.match(/^(\d+)(?:-(\d))?-(opus|sonnet|haiku)/);
+  if (m) return { family: m[3], ver: Number(m[1] + '.' + (m[2] || 0)), name: `${cap(m[3])} ${m[1]}${m[2] ? '.' + m[2] : ''}` };
+  return { family: 'other', ver: 0, name: id };
+}
+function price(family, v) {
+  switch (family) {
+    case 'fable': case 'mythos': return v >= 5.2 ? [8, 40, 0.2] : v >= 5.1 ? [10, 50, 0.25] : [10, 50, 1];
+    case 'opus': return v >= 5.5 ? [4, 20, 0.2] : v >= 4.5 ? [5, 25, 0.5] : [15, 75, 1.5];
+    case 'sonnet': return v >= 5.5 ? [2, 10, 0.1] : v >= 5 ? [2, 10, 0.2] : [3, 15, 0.3];
+    case 'haiku': return v >= 5.5 ? [0.1, 0.5, 0.01] : v >= 4.5 ? [1, 5, 0.1] : v >= 3.5 ? [0.8, 4, 0.08] : [0.25, 1.25, 0.03];
+    default: return [3, 15, 0.3];
+  }
+}
+
+// ---------- collect tokens per model id: [input, output, cacheRead, cacheWrite] ----------
+const usage = {};
+const addU = (id, i, o, r, w) => { if (!id || id === '<synthetic>') return; const u = (usage[id] ||= [0, 0, 0, 0]); u[0] += i || 0; u[1] += o || 0; u[2] += r || 0; u[3] += w || 0; };
+const days = new Set();
+
+const sc = readJSON(path.join(HOME, 'stats-cache.json'));
+const cut = sc?.lastComputedDate || '';
+for (const [id, u] of Object.entries(sc?.modelUsage || {})) addU(id, u.inputTokens, u.outputTokens, u.cacheReadInputTokens, u.cacheCreationInputTokens);
+for (const a of sc?.dailyActivity || []) if (a.date) days.add(a.date);
+let since = sc?.firstSessionDate ? dayOf(sc.firstSessionDate) : null;
+
+const walk = d => { try { return fs.readdirSync(d, { withFileTypes: true }).flatMap(e => e.isDirectory() ? walk(path.join(d, e.name)) : e.name.endsWith('.jsonl') ? [path.join(d, e.name)] : []); } catch { return []; } };
+const seen = new Set(), usageDays = new Set();
+for (const f of walk(path.join(HOME, 'projects'))) {
+  let text; try { text = fs.readFileSync(f, 'utf8'); } catch { continue; }
+  for (const line of text.split('\n')) {
+    if (!line.includes('"usage"')) continue;
+    let j; try { j = JSON.parse(line); } catch { continue; }
+    const u = j?.message?.usage, day = j?.timestamp && dayOf(j.timestamp);
+    if (!u || !day || day <= cut) continue;
+    // one API response is logged once per content block with the same usage: count it once
+    const k = (j.message.id || '') + '|' + (j.requestId || '');
+    if (k !== '|' && seen.has(k)) continue; seen.add(k);
+    addU(j.message.model, u.input_tokens, u.output_tokens, u.cache_read_input_tokens, u.cache_creation_input_tokens);
+    days.add(day); usageDays.add(day);
+    if (!since || day < since) since = day;
+  }
+}
+
+// prompt history: active days, and days after the cache cutoff whose transcripts are gone
+let gapDays = 0, gapPrompts = 0, knownPrompts = 0;
+try {
+  const histDays = new Map();
+  for (const line of fs.readFileSync(path.join(HOME, 'history.jsonl'), 'utf8').split('\n')) {
+    let j; try { j = JSON.parse(line); } catch { continue; }
+    const d = j?.timestamp && dayOf(j.timestamp); if (!d) continue;
+    histDays.set(d, (histDays.get(d) || 0) + 1); days.add(d);
+    if (!since || d < since) since = d;
+  }
+  for (const [d, n] of histDays) { if (d > cut && !usageDays.has(d)) { gapDays++; gapPrompts += n; } else knownPrompts += n; }
+} catch {}
+
+// ---------- totals ----------
+const rows = {};
+const tot = [0, 0, 0, 0], byType = [0, 0, 0, 0];
+let usd = 0;
+for (const [id, u] of Object.entries(usage)) {
+  const pm = prettyModel(id), [pi, po, pr] = price(pm.family, pm.ver);
+  const c = [u[0] * pi, u[1] * po, u[2] * pr, u[3] * pi * 1.25].map(x => x / 1e6);
+  c.forEach((x, n) => { byType[n] += x; tot[n] += u[n]; });
+  const cost = c.reduce((a, b) => a + b);
+  usd += cost;
+  const r = (rows[pm.name] ||= { name: pm.name, tokens: 0, output: 0, usd: 0 });
+  r.tokens += u.reduce((a, b) => a + b); r.output += u[1]; r.usd += cost;
+}
+const models = Object.values(rows).filter(r => r.tokens > 0).sort((a, b) => b.usd - a.usd);
+if (!models.length) { console.error(`No Claude Code token usage found in ${HOME}. Use Claude Code for a bit, then run this again.`); process.exit(1); }
+
+const year = new Date().getFullYear();
+const sysLang = (process.env.LC_ALL || process.env.LANG || Intl.DateTimeFormat().resolvedOptions().locale || '').toLowerCase();
+const lang = (opt('--lang') || (sysLang.startsWith('fr') ? 'fr' : 'en')).toLowerCase() === 'fr' ? 'fr' : 'en';
+let name = opt('--name');
+if (!name) { try { name = execSync('git config --global user.name', { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim().split(/\s+/)[0]; } catch {} }
+
+const TK = {
+  lang, year, name: name || null, since, allYear: !!since && since >= `${year}-01-01`, cut: cut || null,
+  days: days.size, gapDays, input: tot[0], output: tot[1], cacheRead: tot[2], cacheWrite: tot[3],
+  usd, byType, models,
+  // rough fill-in for gap days: same spend per prompt as the days we do have
+  gapPrompts, estUsd: knownPrompts ? usd * gapPrompts / knownPrompts : 0,
+};
+if (args.includes('--json')) { console.log(JSON.stringify(TK, null, 2)); process.exit(0); }
+
+// ---------- page ----------
+const tpl = fs.readFileSync(path.join(HERE, '..', 'assets', 'template.html'), 'utf8');
+const slides = fs.readFileSync(path.join(HERE, '..', 'assets', 'slides.js'), 'utf8');
+const safe = JSON.stringify(TK).replace(/</g, '\\u003c');
+const html = tpl
+  .replace('__LANG__', lang)
+  .replace('__TITLE__', `Token Wrapped ${year}`)
+  .replace('/*__TOKEN_DATA__*/null', () => safe)
+  .replace('/*__SLIDES__*/', () => slides);
+fs.mkdirSync(OUT, { recursive: true });
+const file = path.join(OUT, `token-wrapped-${year}.html`);
+fs.writeFileSync(file, html);
+fs.writeFileSync(path.join(OUT, `token-wrapped-${year}.json`), JSON.stringify(TK, null, 2));
+
+const B = n => n >= 1e9 ? (n / 1e9).toFixed(2) + 'B' : (n / 1e6).toFixed(1) + 'M';
+console.error(`Done. ${B(tot.reduce((a, b) => a + b))} tokens since ${since}, ~$${Math.round(usd).toLocaleString('en-US')} at API prices, ${days.size} active days.` +
+  (gapDays ? `\nNote: ${gapDays} active day(s) (${gapPrompts} prompts) have no transcript left (deleted by cleanupPeriodDays), so their tokens are missing: roughly $${Math.round(TK.estUsd).toLocaleString('en-US')} more at the same spend per prompt.` : ''));
+console.log(file);
+
+if (!args.includes('--no-open')) {
+  const cmd = process.platform === 'darwin' ? ['open', [file]] : process.platform === 'win32' ? ['cmd', ['/c', 'start', '', file]] : ['xdg-open', [file]];
+  try { spawn(cmd[0], cmd[1], { detached: true, stdio: 'ignore' }).unref(); } catch {}
+}

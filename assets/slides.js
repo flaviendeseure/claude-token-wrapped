@@ -23,7 +23,6 @@ const sinceDate = new Date(TK.since + 'T12:00:00').toLocaleDateString(LOC, { day
 const period = TK.allYear ? (FR ? `en ${TK.year}` : `in ${TK.year}`) : (FR ? `depuis le ${sinceDate}` : `since ${sinceDate}`);
 const years = TOT / 31557600;
 const today = new Date().toLocaleDateString(LOC, { day: 'numeric', month: 'long', year: 'numeric' });
-const cutDate = TK.cut ? new Date(TK.cut + 'T12:00:00').toLocaleDateString(LOC, { day: 'numeric', month: 'long' }) : '';
 
 const t = FR ? {
   ring: `token wrapped ${TK.year} &#183; tes tokens &#183; token wrapped ${TK.year} &#183; tes tokens &#183;`,
@@ -36,7 +35,8 @@ const t = FR ? {
   tease1: `${TK.allYear ? 'Cette année' : 'Au total'}, Claude a traité pour toi`, tease2: n => `un nombre à ${n} chiffres.`,
   counter: 'Le compteur', ran: 'Tu as fait tourner',
   noCache: n => `Dont <b>${n}</b> hors relecture du cache : chaque requête relit toute la conversation.`,
-  cacheNote: (p, est) => ` Cache écrit à 1,25× le prix d'entrée (5 min) ou 2× (1 h) ; ${p} % en 1 h${est ? ', proportion estimée avant le ' + cutDate : ''}.`,
+  statsNote: r => `Le /stats de Claude Code affiche ~${r}× plus : il compte chaque réponse une fois par bloc de contenu. Ici, chaque requête compte une fois.`,
+  cacheNote: (p, est) => ` Cache écrit à 1,25× le prix d'entrée (5 min) ou 2× (1 h) ; ${p} % en 1 h${est ? ', proportion estimée pour les sessions supprimées' : ''}.`,
   perDay: n => `Environ ${n} par jour où tu as ouvert Claude Code.`,
   read: y => `À un token par seconde, il faudrait <b>${y}</b> pour tous les lire.`,
   yrs: y => y >= 1 ? `${num(y)} an${y >= 1.5 ? 's' : ''}` : `${num(y * 365)} jours`,
@@ -77,7 +77,8 @@ const t = FR ? {
   tease1: `${TK.allYear ? 'This year' : 'All in all'}, Claude processed`, tease2: n => `a ${n}-digit number of tokens.`,
   counter: 'The counter', ran: 'You ran through',
   noCache: n => `<b>${n}</b> of them outside cache reads: every request re-reads the whole conversation.`,
-  cacheNote: (p, est) => ` Cache writes cost 1.25x input (5 min) or 2x (1 h); ${p}% were 1 h${est ? ', a share estimated before ' + cutDate : ''}.`,
+  statsNote: r => `Claude Code's /stats shows ~${r}x more: it counts each response once per content block. Here each request counts once.`,
+  cacheNote: (p, est) => ` Cache writes cost 1.25x input (5 min) or 2x (1 h); ${p}% were 1 h${est ? ', a share estimated for deleted sessions' : ''}.`,
   perDay: n => `About ${n} for every day you opened Claude Code.`,
   read: y => `At one token per second, reading them all would take <b>${y}</b>.`,
   yrs: y => y >= 1 ? `${num(y)} year${y >= 1.5 ? 's' : ''}` : `${num(y * 365)} days`,
@@ -153,6 +154,7 @@ add({ id: 'total', theme: 'pink', dur: 8500, energy: 3, cue: 'impact', html: () 
     <div class="spacer"></div>
     <div class="h3 a" style="--d:1.6s">${t.perDay(big(TOT / ADAYS))}</div>
     <div class="body a mt2" style="--d:2.2s">${t.read(t.yrs(years))}</div>
+    ${TK.dupRatio > 1.05 ? `<div class="foot a" style="--d:2.6s">${t.statsNote(num(TK.dupRatio, 1))}</div>` : ''}
   </div>` });
 
 // 5. Breakdown by token type

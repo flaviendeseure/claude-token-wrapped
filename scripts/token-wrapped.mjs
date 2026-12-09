@@ -4,7 +4,13 @@
 //
 // Why two sources: Claude Code deletes session transcripts after 30 days (cleanupPeriodDays), but
 // ~/.claude/stats-cache.json keeps cumulative per-model token totals up to its lastComputedDate.
-// So: stats-cache totals up to that day + surviving transcripts after it. No double counting.
+//
+// Those totals (and /stats) are inflated: a response is logged once per content block, each line
+// repeating the same usage, and stats-cache adds up every line. Measured on a real history, its
+// growth over a period matched the raw sum of transcript lines exactly, about 2x the deduplicated sum.
+// So: surviving transcripts, deduplicated per request, are exact. For deleted sessions, take what
+// stats-cache counted beyond the surviving transcripts and divide it by the duplication ratio
+// measured on those transcripts, field by field.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -46,34 +52,55 @@ function price(family, v) {
 // stats-cache only has the total, so that part gets the 1-hour share seen in the transcripts (an estimate).
 const usage = {};
 const addU = (id, i, o, r, w5, w1, wu) => { if (!id || id === '<synthetic>') return; const u = (usage[id] ||= [0, 0, 0, 0, 0, 0]); [i, o, r, w5, w1, wu].forEach((x, n) => u[n] += x || 0); };
-const days = new Set();
+const days = new Set(), coveredDays = new Set(); // coveredDays: days we have token data for
 
 const sc = readJSON(path.join(HOME, 'stats-cache.json'));
 const cut = sc?.lastComputedDate || '';
-for (const [id, u] of Object.entries(sc?.modelUsage || {})) addU(id, u.inputTokens, u.outputTokens, u.cacheReadInputTokens, 0, 0, u.cacheCreationInputTokens);
-for (const a of sc?.dailyActivity || []) if (a.date) days.add(a.date);
+for (const a of sc?.dailyActivity || []) if (a.date) { days.add(a.date); coveredDays.add(a.date); }
 let since = sc?.firstSessionDate ? dayOf(sc.firstSessionDate) : null;
 
+// transcripts: one entry per API request (message id + request id), keeping the largest usage seen
+const fields = u => [u.input_tokens || 0, u.output_tokens || 0, u.cache_read_input_tokens || 0, u.cache_creation_input_tokens || 0];
 const walk = d => { try { return fs.readdirSync(d, { withFileTypes: true }).flatMap(e => e.isDirectory() ? walk(path.join(d, e.name)) : e.name.endsWith('.jsonl') ? [path.join(d, e.name)] : []); } catch { return []; } };
-const seen = new Set(), usageDays = new Set();
+const reqs = new Map();
+const raw = [0, 0, 0, 0], rawCounted = {}; // raw: every line, as stats-cache adds them; rawCounted: per model, days stats-cache covers
+let anon = 0;
 for (const f of walk(path.join(HOME, 'projects'))) {
   let text; try { text = fs.readFileSync(f, 'utf8'); } catch { continue; }
   for (const line of text.split('\n')) {
     if (!line.includes('"usage"')) continue;
     let j; try { j = JSON.parse(line); } catch { continue; }
-    const u = j?.message?.usage, day = j?.timestamp && dayOf(j.timestamp);
-    if (!u || !day || day <= cut) continue;
-    // one API response is logged once per content block with the same usage: count it once
-    const k = (j.message.id || '') + '|' + (j.requestId || '');
-    if (k !== '|' && seen.has(k)) continue; seen.add(k);
-    const w = u.cache_creation_input_tokens || 0, w1 = Math.min(w, u.cache_creation?.ephemeral_1h_input_tokens || 0);
-    addU(j.message.model, u.input_tokens, u.output_tokens, u.cache_read_input_tokens, w - w1, w1, 0);
-    days.add(day); usageDays.add(day);
-    if (!since || day < since) since = day;
+    const u = j?.message?.usage, model = j?.message?.model, day = j?.timestamp && dayOf(j.timestamp);
+    if (!u || !day || !model || model === '<synthetic>') continue;
+    const v = fields(u);
+    v.forEach((x, n) => raw[n] += x);
+    if (day <= cut) { const r = (rawCounted[model] ||= [0, 0, 0, 0]); v.forEach((x, n) => r[n] += x); }
+    const k = j.message.id && j.requestId ? j.message.id + '|' + j.requestId : 'anon' + anon++;
+    const w1 = Math.min(v[3], u.cache_creation?.ephemeral_1h_input_tokens || 0);
+    const p = reqs.get(k);
+    if (!p) reqs.set(k, { model, day, v, w1 });
+    else { v.forEach((x, n) => { if (x > p.v[n]) p.v[n] = x; }); if (w1 > p.w1) p.w1 = w1; }
   }
 }
+const dedup = [0, 0, 0, 0];
+for (const { model, day, v, w1 } of reqs.values()) {
+  v.forEach((x, n) => dedup[n] += x);
+  addU(model, v[0], v[1], v[2], v[3] - w1, w1, 0);
+  days.add(day); coveredDays.add(day);
+  if (!since || day < since) since = day;
+}
+// lines per request, field by field (1 when there is nothing to measure)
+const dupRatio = raw.map((x, n) => dedup[n] ? Math.max(1, x / dedup[n]) : 1);
+// deleted sessions: what stats-cache counted beyond the surviving transcripts, deduplicated by the ratio
+let fromStats = 0;
+for (const [id, s] of Object.entries(sc?.modelUsage || {})) {
+  const r = rawCounted[id] || [0, 0, 0, 0];
+  const rest = [s.inputTokens, s.outputTokens, s.cacheReadInputTokens, s.cacheCreationInputTokens].map((x, n) => Math.max(0, (x || 0) - r[n]) / dupRatio[n]);
+  fromStats += rest.reduce((a, b) => a + b);
+  addU(id, rest[0], rest[1], rest[2], 0, 0, rest[3]);
+}
 
-// prompt history: active days, and days after the cache cutoff whose transcripts are gone
+// prompt history: active days, and days with prompts but no token data left anywhere
 let gapDays = 0, gapPrompts = 0, knownPrompts = 0;
 try {
   const histDays = new Map();
@@ -83,7 +110,7 @@ try {
     histDays.set(d, (histDays.get(d) || 0) + 1); days.add(d);
     if (!since || d < since) since = d;
   }
-  for (const [d, n] of histDays) { if (d > cut && !usageDays.has(d)) { gapDays++; gapPrompts += n; } else knownPrompts += n; }
+  for (const [d, n] of histDays) { if (!coveredDays.has(d)) { gapDays++; gapPrompts += n; } else knownPrompts += n; }
 } catch {}
 
 // ---------- totals ----------
@@ -120,6 +147,8 @@ const TK = {
   usd, byType, models,
   // share of cache writes at the 1-hour TTL; estimated when part of the writes come from stats-cache
   cacheWrite1h: write1h, share1h, share1hEstimated: unknownW > 0,
+  // how many times stats-cache (and /stats) counts each response, measured on the surviving transcripts
+  dupRatio: raw.reduce((a, b) => a + b) / (dedup.reduce((a, b) => a + b) || 1), fromStats,
   // rough fill-in for gap days: same spend per prompt as the days we do have
   gapPrompts, estUsd: knownPrompts ? usd * gapPrompts / knownPrompts : 0,
 };
@@ -141,6 +170,8 @@ fs.writeFileSync(path.join(OUT, `token-wrapped-${year}.json`), JSON.stringify(TK
 
 const B = n => n >= 1e9 ? (n / 1e9).toFixed(2) + 'B' : (n / 1e6).toFixed(1) + 'M';
 console.error(`Done. ${B(tot.reduce((a, b) => a + b))} tokens since ${since}, ~$${Math.round(usd).toLocaleString('en-US')} at API prices, ${days.size} active days.` +
+  (TK.dupRatio > 1.05 ? `\nClaude Code's /stats counts each response ~${TK.dupRatio.toFixed(1)}x (once per content block); these totals count it once.` : '') +
+  (fromStats ? `\nDeleted sessions: ${B(fromStats)} tokens taken from stats-cache and divided by that ratio (an estimate).` : '') +
   (TK.cacheWrite ? `\nCache writes: ${Math.round(share1h * 100)}% at the 1-hour TTL (2x input)${unknownW ? `, share taken from transcripts and applied to stats-cache totals up to ${cut}` : ''}.` : '') +
   (gapDays ? `\nNote: ${gapDays} active day(s) (${gapPrompts} prompts) have no transcript left (deleted by cleanupPeriodDays), so their tokens are missing: roughly $${Math.round(TK.estUsd).toLocaleString('en-US')} more at the same spend per prompt.` : ''));
 console.log(file);

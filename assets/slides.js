@@ -21,6 +21,10 @@ const bn = n => n >= 1e9 ? num(n / 1e9, 2) : n >= 1e6 ? num(n / 1e6, 1) : num(n)
 const bnUnit = n => n >= 1e9 ? (FR ? 'milliards de tokens.' : 'billion tokens.') : n >= 1e6 ? (FR ? 'millions de tokens.' : 'million tokens.') : 'tokens.';
 const sinceDate = new Date(TK.since + 'T12:00:00').toLocaleDateString(LOC, { day: 'numeric', month: 'long', year: 'numeric' });
 const period = TK.allYear ? (FR ? `en ${TK.year}` : `in ${TK.year}`) : (FR ? `depuis le ${sinceDate}` : `since ${sinceDate}`);
+// used Claude Code for less than ~10 months this year: name that span instead of "your year"
+const spanDays = TK.allYear ? Math.round((Date.now() - new Date(TK.since + 'T12:00:00')) / 864e5) + 1 : 0;
+const spanMonths = Math.round(spanDays / 30.44);
+const span = !TK.allYear || spanMonths >= 10 ? null : spanDays < 45 ? (FR ? `${spanDays} jours` : `${spanDays} days`) : (FR ? `${spanMonths} mois` : `${spanMonths} months`);
 const years = TOT / 31557600;
 const today = new Date().toLocaleDateString(LOC, { day: 'numeric', month: 'long', year: 'numeric' });
 
@@ -48,7 +52,7 @@ const t = FR ? {
   wroteFoot: "Code, réponses et appels d'outils compris. Un roman ≈ 80 000 mots.",
   hungry: 'Le modèle le plus gourmand', modelShare: (n, p) => `${n} tokens, ${p} % du total.`, rest: 'Le reste du classement',
   vt1: 'Et si tu avais dû payer tout ça', vt2: "au prix de l'API ?",
-  bill: "La facture que tu n'as pas payée", worth: `Au prix de l'API, ${TK.allYear ? 'ton année valait' : 'tout ça valait'}`,
+  bill: "La facture que tu n'as pas payée", worth: `Au prix de l'API, ${span ? `tes ${span} avec Claude valaient` : TK.allYear ? 'ton année valait' : 'tout ça valait'}`,
   billDay: (d, n) => `Environ ${d} par jour actif, sur ${num(n)} jours.`,
   gapNote: (v, n) => `Et sans doute ~${v} de plus pour ${n} jours dont les sessions ont été supprimées.`,
   billFoot: "Estimation : tes tokens multipliés par les prix catalogue d'Anthropic, modèle par modèle. Avec un abonnement, ce n'est pas ce que tu as payé.",
@@ -61,7 +65,7 @@ const t = FR ? {
   vs: 'Comparé aux autres', avg: `Un dev moyen, c'est environ 13${NB}$ par jour. Toi :`,
   top: p => p <= 50 ? `Ça te place dans les ~${p} % qui en font le plus.` : `Ça te place devant ~${100 - p} % des utilisateurs.`,
   vsFoot: "Estimation d'après le repère publié par Anthropic pour Claude Code (environ 13 $ par jour en moyenne, moins de 30 $ pour 90 % des utilisateurs). Chaque point représente 1 utilisateur sur 1 000.",
-  end: TK.allYear ? `C'est fini pour ${TK.year}` : "C'est tout", endLine: TK.allYear ? 'Une seule année.' : 'Et ce n\'est pas fini.',
+  end: TK.allYear ? `C'est fini pour ${TK.year}` : "C'est tout", endLine: span ? `En ${span}.` : TK.allYear ? 'Une seule année.' : 'Et ce n\'est pas fini.',
   endBody: "Pour garder un historique complet l'an prochain, mets \"cleanupPeriodDays\": 400 dans ~/.claude/settings.json.",
   replay: 'Revoir',
   endFoot: g => `Claude Code uniquement, du ${sinceDate} au ${today}. Prix catalogue Anthropic par modèle, pas ce que tu as payé.${g ? ` ${g} jour${g > 1 ? 's' : ''} sans détail de tokens (sessions supprimées).` : ''}`,
@@ -90,7 +94,7 @@ const t = FR ? {
   wroteFoot: 'Code, replies and tool calls included. One novel ≈ 80,000 words.',
   hungry: 'Your hungriest model', modelShare: (n, p) => `${n} tokens, ${p}% of the total.`, rest: 'The rest of the lineup',
   vt1: 'What if you had paid for all of it', vt2: 'at API prices?',
-  bill: "The bill you didn't pay", worth: `At API prices, ${TK.allYear ? 'your year was worth' : 'all of it was worth'}`,
+  bill: "The bill you didn't pay", worth: `At API prices, ${span ? `your ${span} with Claude were worth` : TK.allYear ? 'your year was worth' : 'all of it was worth'}`,
   billDay: (d, n) => `About ${d} for every active day, across ${num(n)} days.`,
   gapNote: (v, n) => `Plus roughly ${v} more for ${n} days whose sessions were deleted.`,
   billFoot: "Estimate: your token counts times Anthropic's list prices per model. If you're on a subscription, this is not what you paid.",
@@ -103,7 +107,7 @@ const t = FR ? {
   vs: 'How you stack up', avg: 'The average developer spends about $13 a day. You:',
   top: p => p <= 50 ? `That puts you in the top ~${p}% of users.` : `That puts you ahead of ~${100 - p}% of users.`,
   vsFoot: "Estimated against Anthropic's published Claude Code benchmark (about $13 a day on average, under $30 for 90% of users). Each dot is 1 in 1,000.",
-  end: TK.allYear ? `That's a wrap on ${TK.year}` : "That's a wrap", endLine: TK.allYear ? 'One year.' : 'And counting.',
+  end: TK.allYear ? `That's a wrap on ${TK.year}` : "That's a wrap", endLine: span ? `In ${span}.` : TK.allYear ? 'One year.' : 'And counting.',
   endBody: 'To keep a full history next year, set "cleanupPeriodDays": 400 in ~/.claude/settings.json.',
   replay: 'Replay',
   endFoot: g => `Claude Code only, from ${sinceDate} to ${today}. Anthropic list prices per model, not what you paid.${g ? ` ${g} day${g > 1 ? 's' : ''} without token detail (deleted sessions).` : ''}`,

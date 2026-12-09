@@ -6,7 +6,7 @@ French or English, picked from your system language.
 
 ## Why another count
 
-Claude Code deletes session transcripts after 30 days, so tools that only read transcripts miss most of your year. Claude Code also keeps cumulative per-model token totals in `~/.claude/stats-cache.json`. Token Wrapped uses those totals up to the cache date, then the transcripts that survive after it, without counting anything twice. Days whose transcripts are gone are flagged, with a rough estimate.
+Claude Code deletes session transcripts after 30 days, so tools that only read transcripts miss most of your year. Claude Code also keeps cumulative per-model token totals in `~/.claude/stats-cache.json`. Those totals, like `/stats`, count each response about twice (once per content block). Token Wrapped counts each request once from the surviving transcripts, and for deleted sessions takes the stats-cache totals divided by the duplication ratio measured on your transcripts. Expect a total about half of what `/stats` shows. Days whose transcripts are gone are flagged, with a rough estimate.
 
 ## Install
 
@@ -37,6 +37,10 @@ Everything runs locally. The page shows no prompt text and no project names. The
 ## Estimates
 
 The value is your token counts times Anthropic's list prices per model. It is not what you paid on a subscription.
+
+Cache writes are priced at 1.25x input for the 5-minute TTL and 2x for the 1-hour TTL. Session transcripts record which is which; the stats-cache totals don't, so that part uses the 1-hour share seen in your transcripts.
+
+Most of the big token total is cache reads: every request re-reads the whole conversation from the cache. The counter slide also shows the total without them.
 
 ## Credits
 

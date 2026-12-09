@@ -9,7 +9,7 @@ One command turns a person's Claude Code token usage into a Spotify Wrapped styl
 
 ## Why the numbers are better than a transcript-only count
 
-Claude Code deletes session transcripts after 30 days by default (`cleanupPeriodDays`), but `~/.claude/stats-cache.json` keeps cumulative per-model token totals up to its `lastComputedDate`. The script adds the two without double counting: stats-cache totals up to that day, plus the transcripts that survive after it. Prompt history (`~/.claude/history.jsonl`) gives the active days and flags days whose transcripts are gone; for those it gives a rough estimate at the same spend per prompt.
+Claude Code deletes session transcripts after 30 days by default (`cleanupPeriodDays`), but `~/.claude/stats-cache.json` keeps cumulative per-model token totals up to its `lastComputedDate`. Those totals, like Claude Code's `/stats`, count each response about twice: Claude Code logs a response once per content block, each line repeating the same usage, and stats-cache adds up every line. The script counts each request once from the transcripts that survive, and for deleted sessions takes what stats-cache counted beyond them, divided by the duplication ratio measured on the surviving transcripts. So its total is lower than `/stats`, and the counter slide says why. Prompt history (`~/.claude/history.jsonl`) gives the active days and flags days whose transcripts are gone; for those it gives a rough estimate at the same spend per prompt.
 
 ## Run it
 
@@ -32,7 +32,9 @@ It reads `~/.claude/stats-cache.json`, `~/.claude/projects/**/*.jsonl` and `~/.c
 
 ## Estimates
 
-- Value is token counts times Anthropic list prices per model (cache writes at 1.25x input). It is not what a subscriber paid.
+- Value is token counts times Anthropic list prices per model. It is not what a subscriber paid.
+- Cache writes cost 1.25x input for the 5-minute TTL and 2x for the 1-hour TTL. Transcripts record the split; stats-cache only has the total, so that part gets the 1-hour share seen in the transcripts. That share is an estimate, and the bill slide says so.
+- The big token total is mostly cache reads: every request re-reads the whole conversation from the cache. The counter slide also shows the total without cache reads.
 - "Days" are the days with token data; the per-day figures use those days only.
 - The comparison uses the same log-normal fit as claude-wrapped to Anthropic's published Claude Code figure (about $13 per active day on average, under $30 for 90% of users).
 

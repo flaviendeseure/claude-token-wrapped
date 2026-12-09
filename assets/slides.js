@@ -34,6 +34,9 @@ const t = FR ? {
   intro1: 'Derrière chaque prompt, il y a des tokens.', intro2: 'Beaucoup de tokens.<br>On a fait les comptes.',
   tease1: `${TK.allYear ? 'Cette année' : 'Au total'}, Claude a traité pour toi`, tease2: n => `un nombre à ${n} chiffres.`,
   counter: 'Le compteur', ran: 'Tu as fait tourner',
+  noCache: n => `Dont <b>${n}</b> hors relecture du cache : chaque requête relit toute la conversation.`,
+  statsNote: r => `Le /stats de Claude Code affiche ~${r}× plus : il compte chaque réponse une fois par bloc de contenu. Ici, chaque requête compte une fois.`,
+  cacheNote: (p, est) => ` Cache écrit à 1,25× le prix d'entrée (5 min) ou 2× (1 h) ; ${p} % en 1 h${est ? ', proportion estimée pour les sessions supprimées' : ''}.`,
   perDay: n => `Environ ${n} par jour où tu as ouvert Claude Code.`,
   read: y => `À un token par seconde, il faudrait <b>${y}</b> pour tous les lire.`,
   yrs: y => y >= 1 ? `${num(y)} an${y >= 1.5 ? 's' : ''}` : `${num(y * 365)} jours`,
@@ -73,6 +76,9 @@ const t = FR ? {
   intro1: 'Behind every prompt, there are tokens.', intro2: "A lot of tokens.<br>We counted them.",
   tease1: `${TK.allYear ? 'This year' : 'All in all'}, Claude processed`, tease2: n => `a ${n}-digit number of tokens.`,
   counter: 'The counter', ran: 'You ran through',
+  noCache: n => `<b>${n}</b> of them outside cache reads: every request re-reads the whole conversation.`,
+  statsNote: r => `Claude Code's /stats shows ~${r}x more: it counts each response once per content block. Here each request counts once.`,
+  cacheNote: (p, est) => ` Cache writes cost 1.25x input (5 min) or 2x (1 h); ${p}% were 1 h${est ? ', a share estimated for deleted sessions' : ''}.`,
   perDay: n => `About ${n} for every day you opened Claude Code.`,
   read: y => `At one token per second, reading them all would take <b>${y}</b>.`,
   yrs: y => y >= 1 ? `${num(y)} year${y >= 1.5 ? 's' : ''}` : `${num(y * 365)} days`,
@@ -144,9 +150,11 @@ add({ id: 'total', theme: 'pink', dur: 8500, energy: 3, cue: 'impact', html: () 
     <div class="h2 a" style="--d:.2s">${t.ran}</div>
     <div class="big pop" style="--d:.35s;font-size:${bigSize(bn(TOT))}cqw">${bn(TOT)}</div>
     <div class="h2 a" style="--d:.5s">${bnUnit(TOT)}</div>
+    <div class="body a mt2" style="--d:1s">${t.noCache(big(TOT - TK.cacheRead))}</div>
     <div class="spacer"></div>
     <div class="h3 a" style="--d:1.6s">${t.perDay(big(TOT / ADAYS))}</div>
     <div class="body a mt2" style="--d:2.2s">${t.read(t.yrs(years))}</div>
+    ${TK.dupRatio > 1.05 ? `<div class="foot a" style="--d:2.6s">${t.statsNote(num(TK.dupRatio, 1))}</div>` : ''}
   </div>` });
 
 // 5. Breakdown by token type
@@ -216,7 +224,7 @@ add({ id: 'value', theme: 'ink', dur: 9000, energy: 4, cue: 'impact', html: () =
     <div class="h3 a mt2" style="--d:1.3s">${t.billDay(usd(PER_DAY, 2), ADAYS)}</div>
     ${TK.gapDays && TK.estUsd >= 1 ? `<div class="body a mt2" style="--d:1.8s;color:#FFC53D">${t.gapNote(usd(TK.estUsd), TK.gapDays)}</div>` : ''}
     <div class="spacer"></div>
-    <div class="foot a" style="--d:1.8s">${t.billFoot}</div>
+    <div class="foot a" style="--d:1.8s">${t.billFoot}${TK.cacheWrite ? t.cacheNote(num((TK.share1h || 0) * 100), TK.share1hEstimated && TK.cut) : ''}</div>
   </div>` });
 
 // 10. Where the money went
